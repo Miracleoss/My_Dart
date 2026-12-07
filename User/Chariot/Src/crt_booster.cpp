@@ -10,18 +10,23 @@
 
 /* Private constants ---------------------------------------------------------*/
 
-#define SCREW_LEAD 0.004f
-
 static constexpr float kPullPrepTarget = 0.9f; //pull电机预备发射位置，单位：行程比（0~1）
 static constexpr uint16_t kShootCooldownMs = 300;//发射后冷却时间，单位：ms
-static constexpr uint16_t kDownLockServoCloseDelayMs = 500;//下锁舌闭合延时，单位：ms
+static constexpr uint16_t kDownLockServoCloseDelayMs = 400;//下锁舌闭合延时，单位：ms
 static constexpr uint16_t kFireHoldMs = 500;//发射后保持时间，单位：ms
-static constexpr uint16_t kPrepTimeoutMs = 4000;//预备发射超时，单位：ms
-static constexpr float kPushDownOmega = -390.0f;//下锁拉紧皮筋电机速度，单位：rad/s
-static constexpr float kPushUpOmega = 400.0f;//松开皮筋电机速度，单位：rad/s
-static constexpr float kPushBackoffOmega = -20.0f;//回退电机速度，单位：rad/s
-static constexpr float kPushBackoffDistance = 0.006f;//下锁拉紧皮筋后回退距离，单位：m
+static constexpr uint16_t kPrepTimeoutMs = 3000;//预备发射超时，单位：ms
+static constexpr uint16_t kDownLockTimeoutMs = 3000;//下锁到位超时，单位：ms
+static constexpr float kPushDownLimitOvershoot = 0.035f;//位置环向下目标略超极限的量，单位：行程比
+static constexpr float kPushUpLimitOvershoot = 0.050f;//位置环向上目标略超极限的量，单位：行程比
+static constexpr float kPushBackoffRatio = 0.02f;//上极限回退比例，单位：行程比（0~1），需按实际机构调
 static constexpr float kPullReadyTolerance = 0.005f;//预备发射位置误差容忍度，单位：行程比（0~1）
+
+static constexpr float CalibrationFinishPushPosition = 0.90f;//push电机校准完成后的常驻位置，单位：行程比（0~1）
+float pull_hold_after_calib_pos = 0.9f;//pull电机常驻位置0.9
+
+// 锚点刷新偏差记录（度），实测打滑量后据此定钳位阈值
+float debug_push_refresh_delta_forward = 0.0f;
+float debug_push_refresh_delta_backward = 0.0f;
 
 /* GPIO snapshots ------------------------------------------------------------*/
 
@@ -29,8 +34,12 @@ int PB3_GPIO = 0;
 int PD7_GPIO = 0;
 int PA5_GPIO = 0;
 
-//按钮PE7
+//新镖架暂时用IO口PA9作为压块上侧检测开关，后续改为光电开关
+int PA9_GPIO = 0;
+//新镖架暂时用IO口PE7作为压块下侧检测开关
 int PE7_GPIO = 0;
+//新镖架暂时用IO口PE2作为PUll电机上限检测开关
+int PE2_GPIO = 0;
 
 /* EXTI event latches --------------------------------------------------------*/
 
@@ -46,6 +55,18 @@ static volatile bool pa5_press_event_latched = false;
 volatile uint32_t pa5_exti_irq_count = 0;
 volatile uint32_t pa5_event_consumed_count = 0;
 
+static volatile bool pa9_press_event_latched = false;
+volatile uint32_t pa9_exti_irq_count = 0;
+volatile uint32_t pa9_event_consumed_count = 0;
+
+static volatile bool pe7_press_event_latched = false;
+volatile uint32_t pe7_exti_irq_count = 0;
+volatile uint32_t pe7_event_consumed_count = 0;
+
+static volatile bool pe2_press_event_latched = false;
+volatile uint32_t pe2_exti_irq_count = 0;
+volatile uint32_t pe2_event_consumed_count = 0;
+
 /* Cross-module state --------------------------------------------------------*/
 
 uint8_t enable_booster_flag = 0;
@@ -59,7 +80,6 @@ Class_Referee *Referee_For_Booster = nullptr;
 /* Shooting flow state -------------------------------------------------------*/
 
 int dart_fired_count = 0;
-float pull_hold_after_calib_pos = 0.9f;//pull电机常驻位置0.9
 
 static bool minipc_fallback_prev = false;
 static bool referee_allow_prev = false;
@@ -167,6 +187,24 @@ extern "C" void Booster_On_PA5_Exti(void)
     pa5_press_event_latched = true;
 }
 
+extern "C" void Booster_On_PA9_Exti(void)
+{
+    pa9_exti_irq_count++;
+    pa9_press_event_latched = true;
+}
+
+extern "C" void Booster_On_PE7_Exti(void)
+{
+    pe7_exti_irq_count++;
+    pe7_press_event_latched = true;
+}
+
+extern "C" void Booster_On_PE2_Exti(void)
+{
+    pe2_exti_irq_count++;
+    pe2_press_event_latched = true;
+}
+
 bool Consume_PB3_Press_Event()
 {
     __disable_irq();
@@ -202,6 +240,45 @@ bool Consume_PA5_Press_Event()
     if (has_event)
     {
         pa5_event_consumed_count++;
+    }
+    return has_event;
+}
+
+bool Consume_PA9_Press_Event()
+{
+    __disable_irq();
+    bool has_event = pa9_press_event_latched;
+    pa9_press_event_latched = false;
+    __enable_irq();
+    if (has_event)
+    {
+        pa9_event_consumed_count++;
+    }
+    return has_event;
+}
+
+bool Consume_PE7_Press_Event()
+{
+    __disable_irq();
+    bool has_event = pe7_press_event_latched;
+    pe7_press_event_latched = false;
+    __enable_irq();
+    if (has_event)
+    {
+        pe7_event_consumed_count++;
+    }
+    return has_event;
+}
+
+bool Consume_PE2_Press_Event()
+{
+    __disable_irq();
+    bool has_event = pe2_press_event_latched;
+    pe2_press_event_latched = false;
+    __enable_irq();
+    if (has_event)
+    {
+        pe2_event_consumed_count++;
     }
     return has_event;
 }
@@ -275,10 +352,10 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PD7_Press_Event();
+            (void)Consume_PA9_Press_Event();
         }
 
-        if (PD7_GPIO == 1 && Consume_PD7_Press_Event())
+        if (PA9_GPIO == 1 && Consume_PA9_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -298,10 +375,10 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PB3_Press_Event();
+            (void)Consume_PE7_Press_Event();
         }
 
-        if (PB3_GPIO == 1 || Consume_PB3_Press_Event())
+        if (PE7_GPIO == 1 && Consume_PE7_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -316,15 +393,15 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
     {
         Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
         Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Booster->Motor_Push_L.Set_Target_Omega_Radian(240.0f);
-        Booster->Motor_Push_R.Set_Target_Omega_Radian(240.0f);
+        Booster->Motor_Push_L.Set_Target_Omega_Radian(80.0f);
+        Booster->Motor_Push_R.Set_Target_Omega_Radian(80.0f);
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PD7_Press_Event();
+            (void)Consume_PA9_Press_Event();
         }
 
-        if (PD7_GPIO == 1 || Consume_PD7_Press_Event())
+        if (PA9_GPIO == 1 && Consume_PA9_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -345,8 +422,9 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
         Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
-        Booster->Motor_Push_L.Set_Target_Radian(0.98f);
-        Booster->Motor_Push_R.Set_Target_Radian(0.98f);
+        //test这里用变量 正常用一个常数或者宏定义
+        Booster->Motor_Push_L.Set_Target_Radian(CalibrationFinishPushPosition);
+        Booster->Motor_Push_R.Set_Target_Radian(CalibrationFinishPushPosition);
 
         if (Push_Calibration_Finished && Pull_Calibration_Finished)
         {
@@ -364,6 +442,9 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
         Booster->Set_Now_position_push(now_position);
         Booster->Motor_Push_L.Set_Transform_Angle(now_position);
         Booster->Motor_Push_R.Set_Transform_Angle(now_position);
+        //test
+        // Booster->Motor_Push_L.Set_Target_Radian(target_position);
+        // Booster->Motor_Push_R.Set_Target_Radian(target_position);
     }
     break;
 
@@ -386,7 +467,7 @@ void Class_FSM_Pull_Calibration::Pull_Calibration_TIM_Status_PeriodElapsedCallba
         Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
         Booster->Motor_Pull.Set_Target_Omega_Radian(speed);
 
-        if (PA5_GPIO == 1 || Consume_PA5_Press_Event())
+        if (PE2_GPIO == 1 && Consume_PE2_Press_Event())
         {
             Angle_Forward = Booster->Motor_Pull.Get_Now_Angle();
             Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
@@ -481,6 +562,10 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
         Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_fire_angle);
         Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
         Booster->Motor_Pull.Set_Target_Radian(pull_hold_after_calib_pos);
+        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_L.Set_Target_Radian(1.0f - kPushBackoffRatio);
+        Booster->Motor_Push_R.Set_Target_Radian(1.0f - kPushBackoffRatio);
 
         if (Status[Now_Status_Serial].Time == 1)
         {
@@ -504,26 +589,42 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
     {
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PB3_Press_Event();
+            (void)Consume_PE7_Press_Event();
             Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_fire_angle);
             down_lock_stage = 0;
             down_lock_close_start_time = 0;
         }
 
-        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
         Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
         Booster->Motor_Pull.Set_Target_Radian(pull_hold_after_calib_pos);
+        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
 
         if (down_lock_stage == 0)
         {
-            Booster->Motor_Push_L.Set_Target_Omega_Radian(kPushDownOmega);
-            Booster->Motor_Push_R.Set_Target_Omega_Radian(kPushDownOmega);
+            Booster->Motor_Push_L.Set_Target_Radian(-kPushDownLimitOvershoot);
+            Booster->Motor_Push_R.Set_Target_Radian(-kPushDownLimitOvershoot);
 
-            if (PB3_GPIO == 1 || Consume_PB3_Press_Event())
+            if (PE7_GPIO == 1 && Consume_PE7_Press_Event())
             {
-                Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
-                Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
+                float angle_l = Booster->Motor_Push_L.Get_Now_Angle();
+                float angle_r = Booster->Motor_Push_R.Get_Now_Angle();
+                float dl = fabs(angle_l - Booster->FSM_Push_Calibration.Angle_Backward_L);
+                float dr = fabs(angle_r - Booster->FSM_Push_Calibration.Angle_Backward_R);
+                debug_push_refresh_delta_backward = (dl > dr) ? dl : dr;
+                Booster->FSM_Push_Calibration.Angle_Backward_L = angle_l;
+                Booster->FSM_Push_Calibration.Angle_Backward_R = angle_r;
+
+                Booster->Motor_Push_L.Set_Target_Radian(0.0f);
+                Booster->Motor_Push_R.Set_Target_Radian(0.0f);
+                Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_reset_angle);
+                down_lock_close_start_time = static_cast<uint16_t>(Status[Now_Status_Serial].Time);
+                down_lock_stage = 1;
+            }
+            else if (Status[Now_Status_Serial].Time > kDownLockTimeoutMs)
+            {
+                Booster->Motor_Push_L.Set_Target_Radian(0.0f);
+                Booster->Motor_Push_R.Set_Target_Radian(0.0f);
                 Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_reset_angle);
                 down_lock_close_start_time = static_cast<uint16_t>(Status[Now_Status_Serial].Time);
                 down_lock_stage = 1;
@@ -531,8 +632,8 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
         }
         else
         {
-            Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
-            Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
+            Booster->Motor_Push_L.Set_Target_Radian(0.0f);
+            Booster->Motor_Push_R.Set_Target_Radian(0.0f);
             Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_reset_angle);
 
             if ((Status[Now_Status_Serial].Time - down_lock_close_start_time) > kDownLockServoCloseDelayMs)
@@ -549,42 +650,46 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PD7_Press_Event();
+            (void)Consume_PA9_Press_Event();
             prep_task_b_done = false;
             prep_task_c_done = false;
             push_top_reached = false;
         }
 
-        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
         if (!push_top_reached)
         {
-            Booster->Motor_Push_L.Set_Target_Omega_Radian(kPushUpOmega);
-            Booster->Motor_Push_R.Set_Target_Omega_Radian(kPushUpOmega);
+            Booster->Motor_Push_L.Set_Target_Radian(1.0f + kPushUpLimitOvershoot);
+            Booster->Motor_Push_R.Set_Target_Radian(1.0f + kPushUpLimitOvershoot);
 
-            if (PD7_GPIO == 1 && Consume_PD7_Press_Event())
+            if (PA9_GPIO == 1 && Consume_PA9_Press_Event())//这里的判据需要严格
             {
-                Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
-                Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
-                prep_top_position_meter =
-                    (Booster->Motor_Push_L.Get_Now_Radian() + Booster->Motor_Push_R.Get_Now_Radian()) / 2.0f / (2.0f * PI) * SCREW_LEAD;
+                float angle_l = Booster->Motor_Push_L.Get_Now_Angle();
+                float angle_r = Booster->Motor_Push_R.Get_Now_Angle();
+                float dl = fabs(angle_l - Booster->FSM_Push_Calibration.Angle_Forward_L);
+                float dr = fabs(angle_r - Booster->FSM_Push_Calibration.Angle_Forward_R);
+                debug_push_refresh_delta_forward = (dl > dr) ? dl : dr;
+                Booster->FSM_Push_Calibration.Angle_Forward_L = angle_l;
+                Booster->FSM_Push_Calibration.Angle_Forward_R = angle_r;
+
                 push_top_reached = true;
             }
         }
         else if (!prep_task_b_done)
         {
-            const float now_position_meter =
-                (Booster->Motor_Push_L.Get_Now_Radian() + Booster->Motor_Push_R.Get_Now_Radian()) / 2.0f / (2.0f * PI) * SCREW_LEAD;
+            Booster->Motor_Push_L.Set_Target_Radian(1.0f - kPushBackoffRatio);
+            Booster->Motor_Push_R.Set_Target_Radian(1.0f - kPushBackoffRatio);
 
-            Booster->Motor_Push_L.Set_Target_Omega_Radian(kPushBackoffOmega);
-            Booster->Motor_Push_R.Set_Target_Omega_Radian(kPushBackoffOmega);
-
-            if (now_position_meter < prep_top_position_meter - kPushBackoffDistance)
+            if (fabs(Booster->Get_Now_position_push() - (1.0f - kPushBackoffRatio)) < kPullReadyTolerance)
             {
-                Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
-                Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
                 prep_task_b_done = true;
             }
+        }
+        else
+        {
+            Booster->Motor_Push_L.Set_Target_Radian(1.0f - kPushBackoffRatio);
+            Booster->Motor_Push_R.Set_Target_Radian(1.0f - kPushBackoffRatio);
         }
 
         Booster->Set_Pull_Stroke_Ratio(kPullPrepTarget);
@@ -595,9 +700,10 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
         {
             prep_task_c_done = true;
         }
-        // 超时保护：超过 4 秒未到位则强制放行
+        // 超时保护：超过超时时间未到位则强制放行
         if (Status[Now_Status_Serial].Time > kPrepTimeoutMs)
         {
+            prep_task_b_done = true;
             prep_task_c_done = true;
         }
 
@@ -611,10 +717,10 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
     case (Shooting_Control_Type_READY):
     {
         Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_reset_angle);
-        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
-        Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
+        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_L.Set_Target_Radian(1.0f - kPushBackoffRatio);
+        Booster->Motor_Push_R.Set_Target_Radian(1.0f - kPushBackoffRatio);
         Set_Status(Shooting_Control_Type_FIRE);
     }
     break;
@@ -625,6 +731,11 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
         {
             Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_fire_angle);
         }
+
+        Booster->Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+        Booster->Motor_Push_L.Set_Target_Radian(1.0f - kPushBackoffRatio);
+        Booster->Motor_Push_R.Set_Target_Radian(1.0f - kPushBackoffRatio);
 
         if (Status[Now_Status_Serial].Time > kFireHoldMs)
         {
@@ -651,12 +762,12 @@ float Motor_L_test_I = 25.0f;
 float Motor_R_test_P = 320.0f;
 float Motor_R_test_I = 28.0f;
 
-float Motor_Push_Angle_P_test = 4200.0f;
+float Motor_Push_Angle_P_test = 4000.0f;
 float Motor_Push_Angle_I_test = 0.0f;
 
 float Motor_Pull_Omega_test_P = 900.0f;
 float Motor_Pull_Omega_test_I = 145.0f;
-float Motor_Pull_Angle_P_test = 2200.0f;
+float Motor_Pull_Angle_P_test = 1200.0f;
 float Motor_Pull_Angle_I_test = 0.0f;
 
 void Class_Booster::Init()
@@ -688,40 +799,100 @@ void Class_Booster::Init()
 
 //按钮冷却保护
 int button_cooldown_counter = 2000;
+
+float test_L = 0.0f;
+float test_R = 0.0f;
+
 /**
  * @brief 输出到电机
  *
  */
 void Class_Booster::Output()
 {
-    //此处无内容
-    //调试 按钮PE7
-    static int last_dart_fired_count = 0;
+    // //按钮PE7 侧边红色开关
+    // static int last_dart_fired_count = 0;
 
-    if (dart_fired_count != last_dart_fired_count)
-    {
-        last_dart_fired_count = dart_fired_count;
-        button_cooldown_counter = 0;
-    }
-    else if (button_cooldown_counter < 2000)
-    {
-        button_cooldown_counter++;
-    }
+    // if (dart_fired_count != last_dart_fired_count)
+    // {
+    //     last_dart_fired_count = dart_fired_count;
+    //     button_cooldown_counter = 0;
+    // }
+    // else if (button_cooldown_counter < 2000)
+    // {
+    //     button_cooldown_counter++;
+    // }
 
-    if (PE7_GPIO == 0 && button_cooldown_counter >= 2000)
-    {
-        Referee_Allow_Shoot = true;
-    }
+    // if (PE7_GPIO == 0 && button_cooldown_counter >= 2000)
+    // {
+    //     Referee_Allow_Shoot = true;
+    // }
+
+    /*-----------------------------------------------------------------------------*/
+     // 设置电机控制模式（调试用）
+    // Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+    // Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+    // Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
+   
+    // Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+    // Motor_Push_L.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+    // Motor_Push_R.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+
+    //角度环调参
+    // Motor_Pull.PID_Angle.Set_K_P(Motor_Pull_Angle_P_test);
+    // Motor_Pull.PID_Angle.Set_K_I(Motor_Pull_Angle_I_test);
+    // Motor_Push_L.PID_Angle.Set_K_P(Motor_Push_Angle_P_test);
+    // Motor_Push_R.PID_Angle.Set_K_P(Motor_Push_Angle_P_test);
+    // Motor_Push_L.PID_Angle.Set_K_I(Motor_Push_Angle_I_test);
+    // Motor_Push_L.PID_Angle.Set_K_I(Motor_Push_Angle_I_test);
+
+    // //角度环测试
+    // Motor_Pull.Set_Target_Radian(Target_test_b_pull);
+    // Motor_Push_L.Set_Target_Radian(target_position);    
+    // Motor_Push_R.Set_Target_Radian(target_position);
+
+    
+
+    // Motor_Push_L.Set_Target_Radian(target_position_L);
+    // Motor_Push_R.Set_Target_Radian(target_position_R);
+    // Motor_Reload_Linear.Set_Target_Radian(target_position_b);
+    // Motor_Reload_Angle.Set_Target_Angle(test_angle_reload_multi_turn);
+
+    // //速度环调参
+    // Motor_Pull.PID_Omega.Set_K_P(Motor_Pull_Omega_test_P);
+    // Motor_Pull.PID_Omega.Set_K_I(Motor_Pull_Omega_test_I);
+    // Motor_Push_L.PID_Omega.Set_K_P(Motor_L_test_P);
+    // Motor_Push_R.PID_Omega.Set_K_P(Motor_R_test_P);
+    // Motor_Push_L.PID_Omega.Set_K_I(Motor_L_test_I);
+    // Motor_Push_R.PID_Omega.Set_K_I(Motor_R_test_I);
+
+    // //速度环测试
+    // Motor_Pull.Set_Target_Omega_Radian(test_b);
+    // Motor_Pull.Set_Transform_Angle(Motor_Pull.Get_Now_Radian());
+    // Motor_Push_L.Set_Target_Omega_Radian(test_L);
+    // Motor_Push_L.Set_Transform_Angle(Motor_Push_L.Get_Now_Radian());
+    // Motor_Push_R.Set_Target_Omega_Radian(test_R);
+    // Motor_Push_R.Set_Transform_Angle(Motor_Push_R.Get_Now_Radian());
+    // Motor_Reload_Linear.Set_Target_Omega_Radian(test_b);
+    // Motor_Reload_Linear.Set_Transform_Angle(Motor_Reload_Linear.Get_Now_Radian());
+    // Motor_Reload_Linear.Set_Target_Omega_Radian(test_b);
+    // Motor_Reload_Angle.Set_Transform_Angle(Motor_Reload_Angle.Get_Now_Angle());
+    // Motor_Reload_Angle.Set_Target_Omega_Radian(test_b);
+
 }
 
 void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
 {
-    PB3_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET ? 1 : 0;
-    PD7_GPIO = HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
-    PA5_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5) == GPIO_PIN_SET ? 1 : 0;//pull电机上侧微动开关
+    // PB3_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET ? 1 : 0;
+    // PD7_GPIO = HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
+    // PA5_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5) == GPIO_PIN_SET ? 1 : 0;//pull电机上侧微动开关
 
-    //按钮PE7
+    //新镖架
+    PA9_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_9) == GPIO_PIN_SET ? 1 : 0;
     PE7_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
+    PE2_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_2) == GPIO_PIN_SET ? 1 : 0;//pull电机上限检测开关
+
+    // //按钮PE7
+    // PE7_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
 
 
     Update_Referee_Allow_Edge();
@@ -746,12 +917,13 @@ void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
         Servo_Trigger.Set_Target_Angle(tirrger_fire_angle);
     }
 
-    Output();
+    // Output();
 
-    // PID输出
+    // // PID输出
     Motor_Pull.TIM_PID_PeriodElapsedCallback();
     Motor_Push_L.TIM_PID_PeriodElapsedCallback();
     Motor_Push_R.TIM_PID_PeriodElapsedCallback();
+    // Output();
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

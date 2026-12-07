@@ -46,7 +46,6 @@ public:
     bool prep_task_b_done = false;
     bool prep_task_c_done = false;
     bool push_top_reached = false;
-    float prep_top_position_meter = 0.0f;
     uint8_t down_lock_stage = 0;
     uint16_t down_lock_close_start_time = 0;
 };
@@ -80,7 +79,7 @@ public:
     Class_Booster *Booster;
 
     float Torque_Threshold = 2500.0f;
-    float speed = 40.0f;
+    float speed = 55.0f;
 
     float Angle_Forward = 0.0f;
     float Angle_Backward = 0.0f;

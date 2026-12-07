@@ -600,7 +600,7 @@ extern "C" void Task_Init()
         // //上位机串口
         UART_Init(&huart8, MiniPC_UART_Callback, 56);
         //裁判系统
-        UART_Init(&huart1, Referee_UART10_Callback, 128);
+        //UART_Init(&huart1, Referee_UART10_Callback, 128);
 
 
     #endif

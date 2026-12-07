@@ -57,7 +57,7 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
 
 // 遥控器
 #ifdef USE_DR16
-    DR16.Init(&huart5, &huart1);
+    //DR16.Init(&huart5, &huart1);
     DR16_Dead_Zone = __DR16_Dead_Zone;
 #endif
 
@@ -67,7 +67,7 @@ void Class_Chariot::Init(float __DR16_Dead_Zone)
 #endif
 
     // 裁判系统
-    Referee.Init(&huart1);
+    //Referee.Init(&huart1);
 
     // 云台
     Gimbal.Init();
