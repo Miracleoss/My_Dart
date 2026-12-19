@@ -10,7 +10,7 @@
 
 /* Private constants ---------------------------------------------------------*/
 
-static constexpr float kPullPrepTarget = 0.9f; //pull电机预备发射位置，单位：行程比（0~1）
+static constexpr float kPullPrepTarget = 0.8f; //pull电机预备发射位置，单位：行程比（0~1）
 static constexpr uint16_t kShootCooldownMs = 300;//发射后冷却时间，单位：ms
 static constexpr uint16_t kDownLockServoCloseDelayMs = 400;//下锁舌闭合延时，单位：ms
 static constexpr uint16_t kFireHoldMs = 500;//发射后保持时间，单位：ms
@@ -40,6 +40,9 @@ int PA9_GPIO = 0;
 int PE7_GPIO = 0;
 //新镖架暂时用IO口PE2作为PUll电机上限检测开关
 int PE2_GPIO = 0;
+
+//新镖架暂时用IO口PA15作为发射开关
+int PA15_GPIO = 0;
 
 /* EXTI event latches --------------------------------------------------------*/
 
@@ -809,23 +812,23 @@ float test_R = 0.0f;
  */
 void Class_Booster::Output()
 {
-    // //按钮PE7 侧边红色开关
-    // static int last_dart_fired_count = 0;
+    //按钮PA15 侧边红色开关
+    static int last_dart_fired_count = 0;
 
-    // if (dart_fired_count != last_dart_fired_count)
-    // {
-    //     last_dart_fired_count = dart_fired_count;
-    //     button_cooldown_counter = 0;
-    // }
-    // else if (button_cooldown_counter < 2000)
-    // {
-    //     button_cooldown_counter++;
-    // }
+    if (dart_fired_count != last_dart_fired_count)
+    {
+        last_dart_fired_count = dart_fired_count;
+        button_cooldown_counter = 0;
+    }
+    else if (button_cooldown_counter < 2000)
+    {
+        button_cooldown_counter++;
+    }
 
-    // if (PE7_GPIO == 0 && button_cooldown_counter >= 2000)
-    // {
-    //     Referee_Allow_Shoot = true;
-    // }
+    if (PA15_GPIO == 1 && button_cooldown_counter >= 2000)
+    {
+        Referee_Allow_Shoot = true;
+    }
 
     /*-----------------------------------------------------------------------------*/
      // 设置电机控制模式（调试用）
@@ -890,9 +893,7 @@ void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
     PA9_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_9) == GPIO_PIN_SET ? 1 : 0;
     PE7_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
     PE2_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_2) == GPIO_PIN_SET ? 1 : 0;//pull电机上限检测开关
-
-    // //按钮PE7
-    // PE7_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
+    PA15_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_SET ? 0 : 1;//新镖架发射开关
 
 
     Update_Referee_Allow_Edge();
@@ -923,7 +924,7 @@ void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
     Motor_Pull.TIM_PID_PeriodElapsedCallback();
     Motor_Push_L.TIM_PID_PeriodElapsedCallback();
     Motor_Push_R.TIM_PID_PeriodElapsedCallback();
-    // Output();
+    Output();
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/
