@@ -27,9 +27,9 @@
 //#define POWER_CONTROL 1 //启用功率控制
 //#define BUFFER_LOOP
 
-//遥控器选择
+//遥控器选择-无遥控器控制
 //#define USE_VT13
-#define USE_DR16
+//#define USE_DR16
 
 /* 兵种/底盘类型选择*/
 //#define AGV      //舵轮底盘

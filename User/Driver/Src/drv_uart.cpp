@@ -38,23 +38,23 @@ Struct_UART_Manage_Object UART10_Manage_Object = {0};
 
 /* function prototypes -------------------------------------------------------*/
 
-static void USART_RxDMA_MultiBufferStart(UART_HandleTypeDef *huart, uint32_t *SrcAddress, uint32_t *DstAddress, uint32_t *SecondMemAddress, uint32_t DataLength){
+// static void USART_RxDMA_MultiBufferStart(UART_HandleTypeDef *huart, uint32_t *SrcAddress, uint32_t *DstAddress, uint32_t *SecondMemAddress, uint32_t DataLength){
 
 
- huart->ReceptionType = HAL_UART_RECEPTION_TOIDLE;
+//  huart->ReceptionType = HAL_UART_RECEPTION_TOIDLE;
 
- huart->RxEventType = HAL_UART_RXEVENT_TC;
+//  huart->RxEventType = HAL_UART_RXEVENT_TC;
 
- huart->RxXferSize    = DataLength;
+//  huart->RxXferSize    = DataLength;
 
- SET_BIT(huart->Instance->CR3,USART_CR3_DMAR);
+//  SET_BIT(huart->Instance->CR3,USART_CR3_DMAR);
 
- __HAL_UART_ENABLE_IT(huart, UART_IT_IDLE); 
+//  __HAL_UART_ENABLE_IT(huart, UART_IT_IDLE); 
 
- HAL_DMAEx_MultiBufferStart(&hdma_uart5_rx,(uint32_t)SrcAddress,(uint32_t)DstAddress,(uint32_t)SecondMemAddress,DataLength);
+//  HAL_DMAEx_MultiBufferStart(&hdma_uart5_rx,(uint32_t)SrcAddress,(uint32_t)DstAddress,(uint32_t)SecondMemAddress,DataLength);
 	
 
-}
+// }
 uint8_t Power_receive_data[32];
 float temp_power = 0;
 /**
@@ -73,14 +73,14 @@ void UART_Init(UART_HandleTypeDef *huart, UART_Call_Back Callback_Function, uint
         HAL_UARTEx_ReceiveToIdle_DMA(huart, UART1_Manage_Object.Rx_Buffer, UART1_Manage_Object.Rx_Buffer_Length);
         __HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT);  // 禁用半传输中断，避免多余回调
     }
-    else if (huart->Instance == UART5)
-    {
-        UART5_Manage_Object.UART_Handler = huart;
-        UART5_Manage_Object.Callback_Function = Callback_Function;
-        UART5_Manage_Object.Rx_Buffer_Length = Rx_Buffer_Length;
-        HAL_UARTEx_ReceiveToIdle_DMA(huart, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length*2);
-			  __HAL_DMA_DISABLE_IT(&hdma_uart5_rx, DMA_IT_HT);
-    }
+    // else if (huart->Instance == UART5)
+    // {
+    //     UART5_Manage_Object.UART_Handler = huart;
+    //     UART5_Manage_Object.Callback_Function = Callback_Function;
+    //     UART5_Manage_Object.Rx_Buffer_Length = Rx_Buffer_Length;
+    //     HAL_UARTEx_ReceiveToIdle_DMA(huart, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length*2);
+	// 		  __HAL_DMA_DISABLE_IT(&hdma_uart5_rx, DMA_IT_HT);
+    // }
     else if (huart->Instance == UART7)
     {
         UART7_Manage_Object.UART_Handler = huart;
@@ -160,18 +160,18 @@ extern "C" void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t S
     }
         // USART2 当前是 DMA_CIRCULAR，回调中通常无需重启接收。
         // 若强行重启，常见返回 HAL_BUSY(与 RxState=BUSY_RX 对应)，并非真正故障。
-    else if (huart->Instance == UART5)
-    {
+    // else if (huart->Instance == UART5)
+    // {
 			  
-        UART5_Manage_Object.Rx_Length = Size;              
-        if( UART5_Manage_Object.Rx_Length<=UART5_Manage_Object.Rx_Buffer_Length)
-            UART5_Manage_Object.Callback_Function(UART5_Manage_Object.Rx_Buffer, Size);
-				HAL_UARTEx_ReceiveToIdle_DMA(huart, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length*2);
-				__HAL_DMA_DISABLE_IT(&hdma_uart5_rx, DMA_IT_HT);
+    //     UART5_Manage_Object.Rx_Length = Size;              
+    //     if( UART5_Manage_Object.Rx_Length<=UART5_Manage_Object.Rx_Buffer_Length)
+    //         UART5_Manage_Object.Callback_Function(UART5_Manage_Object.Rx_Buffer, Size);
+	// 			HAL_UARTEx_ReceiveToIdle_DMA(huart, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length*2);
+	// 			__HAL_DMA_DISABLE_IT(&hdma_uart5_rx, DMA_IT_HT);
 //        else
 //        memset( UART5_Manage_Object.Rx_Buffer, 0, UART5_Manage_Object.Rx_Buffer_Length);
 			  
-    }
+    // }
     else if (huart->Instance == UART7)
     {
         UART7_Manage_Object.Rx_Length = Size;

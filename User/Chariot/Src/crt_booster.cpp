@@ -10,16 +10,19 @@
 
 /* Private constants ---------------------------------------------------------*/
 
-static constexpr float kPullPrepTarget = 0.8f; //pull电机预备发射位置，单位：行程比（0~1）
+static constexpr float kPullPrepTarget = 0.1f; //pull电机预备发射位置，单位：行程比（0~1）
 static constexpr uint16_t kShootCooldownMs = 300;//发射后冷却时间，单位：ms
+static constexpr uint16_t kFireButtonCooldownMs = 2000;//发射按钮冷却时间，单位：ms
 static constexpr uint16_t kDownLockServoCloseDelayMs = 400;//下锁舌闭合延时，单位：ms
 static constexpr uint16_t kFireHoldMs = 500;//发射后保持时间，单位：ms
 static constexpr uint16_t kPrepTimeoutMs = 3000;//预备发射超时，单位：ms
-static constexpr uint16_t kDownLockTimeoutMs = 3000;//下锁到位超时，单位：ms
+static constexpr uint16_t kDownLockTimeoutMs = 5000;//下锁到位超时，单位：ms
 static constexpr float kPushDownLimitOvershoot = 0.035f;//位置环向下目标略超极限的量，单位：行程比
 static constexpr float kPushUpLimitOvershoot = 0.050f;//位置环向上目标略超极限的量，单位：行程比
 static constexpr float kPushBackoffRatio = 0.02f;//上极限回退比例，单位：行程比（0~1），需按实际机构调
 static constexpr float kPullReadyTolerance = 0.005f;//预备发射位置误差容忍度，单位：行程比（0~1）
+static constexpr uint32_t kPullFindTopTimeoutMs = 10000;//PULL 校准找上开关超时，单位：ms
+static constexpr float kPullMinValidStrokeDeg = 30.0f;//PULL 校准最小有效行程，单位：度（输出轴），按实际总行程调
 
 static constexpr float CalibrationFinishPushPosition = 0.90f;//push电机校准完成后的常驻位置，单位：行程比（0~1）
 float pull_hold_after_calib_pos = 0.9f;//pull电机常驻位置0.9
@@ -30,45 +33,30 @@ float debug_push_refresh_delta_backward = 0.0f;
 
 /* GPIO snapshots ------------------------------------------------------------*/
 
-int PB3_GPIO = 0;
-int PD7_GPIO = 0;
-int PA5_GPIO = 0;
-
-//新镖架暂时用IO口PA9作为压块上侧检测开关，后续改为光电开关
-int PA9_GPIO = 0;
-//新镖架暂时用IO口PE7作为压块下侧检测开关
-int PE7_GPIO = 0;
-//新镖架暂时用IO口PE2作为PUll电机上限检测开关
-int PE2_GPIO = 0;
-
-//新镖架暂时用IO口PA15作为发射开关
-int PA15_GPIO = 0;
+// 新微动开关：一端接 GPIO，另一端接地；常态上拉为高，按下拉低（低电平有效）
+int PB8_GPIO = 0;   // PUSH 轨道上端微动开关
+int PB9_GPIO = 0;   // PUSH 轨道下端微动开关
+int PC10_GPIO = 0;  // PULL 轨道上端微动开关
+int PC11_GPIO = 0;  // PULL 轨道下端微动开关
+int PE14_GPIO = 0;  // 发射开关
 
 /* EXTI event latches --------------------------------------------------------*/
 
-static volatile bool pb3_press_event_latched = false;
-volatile uint32_t pb3_exti_irq_count = 0;
-volatile uint32_t pb3_event_consumed_count = 0;
+static volatile bool pb8_press_event_latched = false;
+volatile uint32_t pb8_exti_irq_count = 0;
+volatile uint32_t pb8_event_consumed_count = 0;
 
-static volatile bool pd7_press_event_latched = false;
-volatile uint32_t pd7_exti_irq_count = 0;
-volatile uint32_t pd7_event_consumed_count = 0;
+static volatile bool pb9_press_event_latched = false;
+volatile uint32_t pb9_exti_irq_count = 0;
+volatile uint32_t pb9_event_consumed_count = 0;
 
-static volatile bool pa5_press_event_latched = false;
-volatile uint32_t pa5_exti_irq_count = 0;
-volatile uint32_t pa5_event_consumed_count = 0;
+static volatile bool pc10_press_event_latched = false;
+volatile uint32_t pc10_exti_irq_count = 0;
+volatile uint32_t pc10_event_consumed_count = 0;
 
-static volatile bool pa9_press_event_latched = false;
-volatile uint32_t pa9_exti_irq_count = 0;
-volatile uint32_t pa9_event_consumed_count = 0;
-
-static volatile bool pe7_press_event_latched = false;
-volatile uint32_t pe7_exti_irq_count = 0;
-volatile uint32_t pe7_event_consumed_count = 0;
-
-static volatile bool pe2_press_event_latched = false;
-volatile uint32_t pe2_exti_irq_count = 0;
-volatile uint32_t pe2_event_consumed_count = 0;
+static volatile bool pc11_press_event_latched = false;
+volatile uint32_t pc11_exti_irq_count = 0;
+volatile uint32_t pc11_event_consumed_count = 0;
 
 /* Cross-module state --------------------------------------------------------*/
 
@@ -172,116 +160,78 @@ void Update_Referee_Allow_Edge()
     referee_allow_prev = Referee_Allow_Shoot;
 }
 
-extern "C" void Booster_On_PB3_Exti(void)
+extern "C" void Booster_On_PB8_Exti(void)
 {
-    pb3_exti_irq_count++;
-    pb3_press_event_latched = true;
+    pb8_exti_irq_count++;
+    pb8_press_event_latched = true;
 }
 
-extern "C" void Booster_On_PD7_Exti(void)
+extern "C" void Booster_On_PB9_Exti(void)
 {
-    pd7_exti_irq_count++;
-    pd7_press_event_latched = true;
+    pb9_exti_irq_count++;
+    pb9_press_event_latched = true;
 }
 
-extern "C" void Booster_On_PA5_Exti(void)
+extern "C" void Booster_On_PC10_Exti(void)
 {
-    pa5_exti_irq_count++;
-    pa5_press_event_latched = true;
+    pc10_exti_irq_count++;
+    pc10_press_event_latched = true;
 }
 
-extern "C" void Booster_On_PA9_Exti(void)
+extern "C" void Booster_On_PC11_Exti(void)
 {
-    pa9_exti_irq_count++;
-    pa9_press_event_latched = true;
+    pc11_exti_irq_count++;
+    pc11_press_event_latched = true;
 }
 
-extern "C" void Booster_On_PE7_Exti(void)
-{
-    pe7_exti_irq_count++;
-    pe7_press_event_latched = true;
-}
-
-extern "C" void Booster_On_PE2_Exti(void)
-{
-    pe2_exti_irq_count++;
-    pe2_press_event_latched = true;
-}
-
-bool Consume_PB3_Press_Event()
+bool Consume_PB8_Press_Event()
 {
     __disable_irq();
-    bool has_event = pb3_press_event_latched;
-    pb3_press_event_latched = false;
+    bool has_event = pb8_press_event_latched;
+    pb8_press_event_latched = false;
     __enable_irq();
     if (has_event)
     {
-        pb3_event_consumed_count++;
+        pb8_event_consumed_count++;
     }
     return has_event;
 }
 
-bool Consume_PD7_Press_Event()
+bool Consume_PB9_Press_Event()
 {
     __disable_irq();
-    bool has_event = pd7_press_event_latched;
-    pd7_press_event_latched = false;
+    bool has_event = pb9_press_event_latched;
+    pb9_press_event_latched = false;
     __enable_irq();
     if (has_event)
     {
-        pd7_event_consumed_count++;
+        pb9_event_consumed_count++;
     }
     return has_event;
 }
 
-bool Consume_PA5_Press_Event()
+bool Consume_PC10_Press_Event()
 {
     __disable_irq();
-    bool has_event = pa5_press_event_latched;
-    pa5_press_event_latched = false;
+    bool has_event = pc10_press_event_latched;
+    pc10_press_event_latched = false;
     __enable_irq();
     if (has_event)
     {
-        pa5_event_consumed_count++;
+        pc10_event_consumed_count++;
     }
     return has_event;
 }
 
-bool Consume_PA9_Press_Event()
+bool Consume_PC11_Press_Event()
 {
     __disable_irq();
-    bool has_event = pa9_press_event_latched;
-    pa9_press_event_latched = false;
+    bool has_event = pc11_press_event_latched;
+    pc11_press_event_latched = false;
     __enable_irq();
     if (has_event)
     {
-        pa9_event_consumed_count++;
-    }
-    return has_event;
-}
-
-bool Consume_PE7_Press_Event()
-{
-    __disable_irq();
-    bool has_event = pe7_press_event_latched;
-    pe7_press_event_latched = false;
-    __enable_irq();
-    if (has_event)
-    {
-        pe7_event_consumed_count++;
-    }
-    return has_event;
-}
-
-bool Consume_PE2_Press_Event()
-{
-    __disable_irq();
-    bool has_event = pe2_press_event_latched;
-    pe2_press_event_latched = false;
-    __enable_irq();
-    if (has_event)
-    {
-        pe2_event_consumed_count++;
+        pc11_event_consumed_count++;
     }
     return has_event;
 }
@@ -355,10 +305,10 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PA9_Press_Event();
+            (void)Consume_PB8_Press_Event();
         }
 
-        if (PA9_GPIO == 1 && Consume_PA9_Press_Event())
+        if (PB8_GPIO == 1 && Consume_PB8_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -378,10 +328,10 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PE7_Press_Event();
+            (void)Consume_PB9_Press_Event();
         }
 
-        if (PE7_GPIO == 1 && Consume_PE7_Press_Event())
+        if (PB9_GPIO == 1 && Consume_PB9_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -401,10 +351,10 @@ void Class_FSM_Push_Calibration::Push_Calibration_TIM_Status_PeriodElapsedCallba
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PA9_Press_Event();
+            (void)Consume_PB8_Press_Event();
         }
 
-        if (PA9_GPIO == 1 && Consume_PA9_Press_Event())
+        if (PB8_GPIO == 1 && Consume_PB8_Press_Event())
         {
             Booster->Motor_Push_L.Set_Target_Omega_Radian(0.0f);
             Booster->Motor_Push_R.Set_Target_Omega_Radian(0.0f);
@@ -470,11 +420,36 @@ void Class_FSM_Pull_Calibration::Pull_Calibration_TIM_Status_PeriodElapsedCallba
         Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
         Booster->Motor_Pull.Set_Target_Omega_Radian(speed);
 
-        if (PE2_GPIO == 1 && Consume_PE2_Press_Event())
+        bool top_found = false;
+        if (Status[Now_Status_Serial].Time == 1)
+        {
+            (void)Consume_PC10_Press_Event(); // 清掉上电/上一轮遗留的陈旧事件
+            if (PC10_GPIO == 1)
+            {
+                // 初始位置已压在开关上，不会再有下降沿，直接把当前位置当作上极限
+                Angle_Forward = Booster->Motor_Pull.Get_Now_Angle();
+                Angle_Forward_Valid = true;
+                top_found = true;
+            }
+        }
+
+        if (!top_found && PC10_GPIO == 1 && Consume_PC10_Press_Event())
         {
             Angle_Forward = Booster->Motor_Pull.Get_Now_Angle();
-            Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+            Angle_Forward_Valid = true;
+            top_found = true;
+        }
+
+        if (top_found)
+        {
             Booster->Motor_Pull.Set_Target_Omega_Radian(0.0f);
+            Set_Status(1);
+        }
+        else if (Status[Now_Status_Serial].Time > kPullFindTopTimeoutMs)
+        {
+            // 超时仍未找到上开关（可能已在开关上方/顶到上限位），反转退出避免堵转
+            Angle_Forward_Valid = false;
+            Booster->Motor_Pull.Set_Target_Omega_Radian(-speed);
             Set_Status(1);
         }
     }
@@ -510,8 +485,20 @@ void Class_FSM_Pull_Calibration::Pull_Calibration_TIM_Status_PeriodElapsedCallba
 
     case (3):
     {
-        Pull_Calibration_Finished = true;
-        Set_Status(4);
+        if (Angle_Forward_Valid && (Angle_Forward - Angle_Backward) > kPullMinValidStrokeDeg)
+        {
+            Pull_Calibration_Finished = true;
+            Set_Status(4);
+        }
+        else
+        {
+            // 行程异常，判定校准失败重跑：从当前位置重新找上开关
+            Pull_Calibration_Finished = false;
+            Angle_Forward_Valid = false;
+            Booster->Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
+            Booster->Motor_Pull.Set_Target_Omega_Radian(0.0f);
+            Set_Status(0);
+        }
     }
     break;
 
@@ -541,6 +528,8 @@ void Class_FSM_Pull_Calibration::Pull_Calibration_TIM_Status_PeriodElapsedCallba
     break;
     }
 }
+
+float test_pull_error = 0.0f;
 
 void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
 {
@@ -592,7 +581,7 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
     {
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PE7_Press_Event();
+            (void)Consume_PB9_Press_Event();
             Booster->Servo_Trigger.Set_Target_Angle(Booster->tirrger_fire_angle);
             down_lock_stage = 0;
             down_lock_close_start_time = 0;
@@ -608,7 +597,7 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
             Booster->Motor_Push_L.Set_Target_Radian(-kPushDownLimitOvershoot);
             Booster->Motor_Push_R.Set_Target_Radian(-kPushDownLimitOvershoot);
 
-            if (PE7_GPIO == 1 && Consume_PE7_Press_Event())
+            if (PB9_GPIO == 1 && Consume_PB9_Press_Event())
             {
                 float angle_l = Booster->Motor_Push_L.Get_Now_Angle();
                 float angle_r = Booster->Motor_Push_R.Get_Now_Angle();
@@ -653,7 +642,7 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
 
         if (Status[Now_Status_Serial].Time == 1)
         {
-            (void)Consume_PA9_Press_Event();
+            (void)Consume_PB8_Press_Event();
             prep_task_b_done = false;
             prep_task_c_done = false;
             push_top_reached = false;
@@ -666,7 +655,7 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
             Booster->Motor_Push_L.Set_Target_Radian(1.0f + kPushUpLimitOvershoot);
             Booster->Motor_Push_R.Set_Target_Radian(1.0f + kPushUpLimitOvershoot);
 
-            if (PA9_GPIO == 1 && Consume_PA9_Press_Event())//这里的判据需要严格
+            if (PB8_GPIO == 1 && Consume_PB8_Press_Event())//这里的判据需要严格
             {
                 float angle_l = Booster->Motor_Push_L.Get_Now_Angle();
                 float angle_r = Booster->Motor_Push_R.Get_Now_Angle();
@@ -701,6 +690,8 @@ void Class_FSM_Shooting::Shooting_TIM_Status_PeriodElapsedCallback()
 
         if (fabs(Booster->Motor_Pull.Get_Now_Radian() - Booster->Get_Target_Pull_Stroke_Ratio()) < kPullReadyTolerance)
         {
+            //测试记录error
+            test_pull_error = Booster->Motor_Pull.Get_Now_Radian() - Booster->Get_Target_Pull_Stroke_Ratio();
             prep_task_c_done = true;
         }
         // 超时保护：超过超时时间未到位则强制放行
@@ -800,11 +791,43 @@ void Class_Booster::Init()
     Motor_Push_R.Init(&hfdcan1, DJI_Motor_ID_0x203, DJI_Motor_Control_Method_OMEGA, 1.0f);
 }
 
-//按钮冷却保护
-int button_cooldown_counter = 2000;
-
 float test_L = 0.0f;
 float test_R = 0.0f;
+
+/**
+ * @brief 发射开关处理：按下（低电平有效）时，满足安全条件则置位发射请求
+ *
+ */
+void Class_Booster::Update_Fire_Button()
+{
+    static uint16_t button_cooldown_counter = kFireButtonCooldownMs;
+    static int last_dart_fired_count = 0;
+
+    // 每发射一发后重新计时冷却
+    if (dart_fired_count != last_dart_fired_count)
+    {
+        last_dart_fired_count = dart_fired_count;
+        button_cooldown_counter = 0;
+    }
+    else if (button_cooldown_counter < kFireButtonCooldownMs)
+    {
+        button_cooldown_counter++;
+    }
+
+    // 发射保护：使能 + 校准完成 + normal 模式 + 射击空闲 + 非发射中 + 冷却结束
+    bool fire_allowed = (enable_booster_flag == 1)
+                        && Push_Calibration_Finished
+                        && Pull_Calibration_Finished
+                        && (Get_Booster_Control_Type() == Booster_Control_Type_NORMAL)
+                        && (Get_Shooting_Control_Type() == Shooting_Control_Type_IDLE)
+                        && !shooting_cycle_active
+                        && (button_cooldown_counter >= kFireButtonCooldownMs);
+
+    if (PE14_GPIO == 1 && fire_allowed)
+    {
+        Referee_Allow_Shoot = true;
+    }
+}
 
 /**
  * @brief 输出到电机
@@ -812,24 +835,6 @@ float test_R = 0.0f;
  */
 void Class_Booster::Output()
 {
-    //按钮PA15 侧边红色开关
-    static int last_dart_fired_count = 0;
-
-    if (dart_fired_count != last_dart_fired_count)
-    {
-        last_dart_fired_count = dart_fired_count;
-        button_cooldown_counter = 0;
-    }
-    else if (button_cooldown_counter < 2000)
-    {
-        button_cooldown_counter++;
-    }
-
-    if (PA15_GPIO == 1 && button_cooldown_counter >= 2000)
-    {
-        Referee_Allow_Shoot = true;
-    }
-
     /*-----------------------------------------------------------------------------*/
      // 设置电机控制模式（调试用）
     // Motor_Pull.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_ANGLE);
@@ -880,23 +885,20 @@ void Class_Booster::Output()
     // Motor_Reload_Linear.Set_Target_Omega_Radian(test_b);
     // Motor_Reload_Angle.Set_Transform_Angle(Motor_Reload_Angle.Get_Now_Angle());
     // Motor_Reload_Angle.Set_Target_Omega_Radian(test_b);
+    // Servo_Trigger.Set_Target_Angle(test_servo);
 
 }
 
 void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
 {
-    // PB3_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_3) == GPIO_PIN_SET ? 1 : 0;
-    // PD7_GPIO = HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
-    // PA5_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_5) == GPIO_PIN_SET ? 1 : 0;//pull电机上侧微动开关
+    PB8_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8) == GPIO_PIN_SET ? 0 : 1;    // PUSH 轨道上端微动开关（低电平有效）
+    PB9_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9) == GPIO_PIN_SET ? 0 : 1;    // PUSH 轨道下端微动开关（低电平有效）
+    PC10_GPIO = HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_10) == GPIO_PIN_SET ? 0 : 1;  // PULL 轨道上端微动开关（低电平有效）
+    PC11_GPIO = HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_11) == GPIO_PIN_SET ? 0 : 1;  // PULL 轨道下端微动开关（低电平有效）
+    PE14_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_14) == GPIO_PIN_SET ? 0 : 1;  // 发射开关（低电平有效）
 
-    //新镖架
-    PA9_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_9) == GPIO_PIN_SET ? 1 : 0;
-    PE7_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_7) == GPIO_PIN_SET ? 1 : 0;
-    PE2_GPIO = HAL_GPIO_ReadPin(GPIOE, GPIO_PIN_2) == GPIO_PIN_SET ? 1 : 0;//pull电机上限检测开关
-    PA15_GPIO = HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_15) == GPIO_PIN_SET ? 0 : 1;//新镖架发射开关
-
-
-    Update_Referee_Allow_Edge();
+    Update_Fire_Button();//发射开关处理
+    Update_Referee_Allow_Edge();//Referee_Allow_Shoot边沿检测
 
     if (enable_booster_flag == 1)
     {
@@ -918,13 +920,11 @@ void Class_Booster::TIM_Calculate_PeriodElapsedCallback()
         Servo_Trigger.Set_Target_Angle(tirrger_fire_angle);
     }
 
-    // Output();
-
-    // // PID输出
+    // PID输出
     Motor_Pull.TIM_PID_PeriodElapsedCallback();
     Motor_Push_L.TIM_PID_PeriodElapsedCallback();
     Motor_Push_R.TIM_PID_PeriodElapsedCallback();
-    Output();
+    // Output();
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

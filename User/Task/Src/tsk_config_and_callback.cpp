@@ -590,7 +590,7 @@ extern "C" void Task_Init()
         //IIC_Init(&hi2c3, Ist8310_IIC3_Callback);    //达妙无磁力计
         //遥控器接收
         #ifdef USE_DR16
-        UART_Init(&huart5, DR16_UART5_Callback, 18);
+        //UART_Init(&huart5, DR16_UART5_Callback, 18);
 		//UART_Init(&huart6, Image_UART6_Callback, 40);
         #elif defined(USE_VT13)
         UART_Init(&huart9, VT13_UART_Callback, 30);

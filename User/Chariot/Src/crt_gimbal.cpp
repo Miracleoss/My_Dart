@@ -16,30 +16,30 @@
 /* Private macros ------------------------------------------------------------*/
 
 int enable_yaw_calibration = 0;
-int PB11_GPIO = 0;
-float yaw_post_calibration_target_mm = 120.0f;
+int PC12_GPIO = 0;
+float yaw_post_calibration_target_mm = 77.5f;
 
 
-// PB11 中断锁存：按下一次即记住，直到状态机消费（Yaw 微动开关）
-static volatile bool pb11_press_event_latched = false;
-volatile uint32_t pb11_exti_irq_count = 0;
-volatile uint32_t pb11_event_consumed_count = 0;
+// PC12 中断锁存：按下一次即记住，直到状态机消费（Yaw 微动开关）
+static volatile bool pc12_press_event_latched = false;
+volatile uint32_t pc12_exti_irq_count = 0;
+volatile uint32_t pc12_event_consumed_count = 0;
 
-extern "C" void Gimbal_On_PB11_Exti(void)
+extern "C" void Gimbal_On_PC12_Exti(void)
 {
-    pb11_exti_irq_count++;
-    pb11_press_event_latched = true;
+    pc12_exti_irq_count++;
+    pc12_press_event_latched = true;
 }
 
-bool Consume_PB11_Press_Event()
+bool Consume_PC12_Press_Event()
 {
     __disable_irq();
-    bool has_event = pb11_press_event_latched;
-    pb11_press_event_latched = false;
+    bool has_event = pc12_press_event_latched;
+    pc12_press_event_latched = false;
     __enable_irq();
     if (has_event)
     {
-        pb11_event_consumed_count++;
+        pc12_event_consumed_count++;
     }
     return has_event;
 }
@@ -62,8 +62,8 @@ extern bool Referee_Allow_Shoot;
  */
 static float Yaw_LeadScrew_Position_mm(float now_angle_deg, float ref_angle_deg, float lead_mm_per_rev, float travel_mm)
 {
-    //转换逻辑：圈数 * 丝杆行程
-    float position_mm = (now_angle_deg - ref_angle_deg) / 360.0f * lead_mm_per_rev;
+    //转换逻辑：圈数 * 丝杆行程（微动开关在正角度端，离开关为负角度方向）
+    float position_mm = (ref_angle_deg - now_angle_deg) / 360.0f * lead_mm_per_rev;
 
     if (position_mm < 0.0f)
     {
@@ -129,16 +129,16 @@ void Class_FSM_Yaw_Calibration::Yaw_Calibration_TIM_Status_PeriodElapsedCallback
      case(0)://向左转
      {
         Gimbal->Motor_Yaw.Set_DJI_Motor_Control_Method(DJI_Motor_Control_Method_OMEGA);
-        Gimbal->Motor_Yaw.Set_Target_Omega_Radian(-speed);
+        Gimbal->Motor_Yaw.Set_Target_Omega_Radian(speed);
         
         // 进入该状态第一帧清除旧事件，避免跨状态误触发
         if(Status[Now_Status_Serial].Time == 1)
         {
-           (void)Consume_PB11_Press_Event();
+           (void)Consume_PC12_Press_Event();
         }
 
-        bool evt = Consume_PB11_Press_Event();
-        bool pressed = (PB11_GPIO == 1); 
+        bool evt = Consume_PC12_Press_Event();
+        bool pressed = (PC12_GPIO == 1); 
         //微动开关 事件+电平触发
         if (evt && pressed) 
         {
@@ -173,9 +173,10 @@ const float Motor_Yaw_Omega_P_test = 1900.0f;
 const float Motor_Yaw_Omega_I_test = 700.0f;  
 const float Motor_Yaw_Omega_D_test = 0.0f;
 
-const float Motor_Yaw_Angle_P_test = 30.0f;
-const float Motor_Yaw_Angle_I_test = 0.0f;
-const float Motor_Yaw_Angle_D_test = 0.0f;
+// 丝杆位移相对电机角度为负斜率，角度环增益取负才能构成负反馈
+float Motor_Yaw_Angle_P_test = -60.0f;
+float Motor_Yaw_Angle_I_test = 0.0f;
+float Motor_Yaw_Angle_D_test = 0.0f;
 
 /**
  * @brief 云台初始化
@@ -190,7 +191,7 @@ void Class_Gimbal::Init()
 
     FSM_Yaw_Calibration.Init(6,0);
 
-    Motor_Yaw.PID_Angle.Init(Motor_Yaw_Angle_P_test, Motor_Yaw_Angle_I_test, Motor_Yaw_Angle_D_test, 0.0f, 5.0f * PI, 5.0f * PI);
+    Motor_Yaw.PID_Angle.Init(Motor_Yaw_Angle_P_test, Motor_Yaw_Angle_I_test, Motor_Yaw_Angle_D_test, 0.0f, 5.0f * PI, 7.0f * PI);
     Motor_Yaw.PID_Omega.Init(Motor_Yaw_Omega_P_test, Motor_Yaw_Omega_I_test, Motor_Yaw_Omega_D_test, 0.0f, Motor_Yaw.Get_Output_Max(), Motor_Yaw.Get_Output_Max());
     Motor_Yaw.Init(&hfdcan2, DJI_Motor_ID_0x201, DJI_Motor_Control_Method_OMEGA);
 }
@@ -268,11 +269,11 @@ void Class_Gimbal::Output()
         if (Yaw_Calibrated)
         {
             // 将运动范围限制在左侧区间 [5, yaw_limit_guard_mm]
-            if (now_yaw_mm <= 5.0f && yaw_omega_cmd < 0.0f)
+            if (now_yaw_mm <= 5.0f && yaw_omega_cmd > 0.0f)
             {
                 yaw_omega_cmd = 0.0f;
             }
-            if (now_yaw_mm >= yaw_limit_guard_mm && yaw_omega_cmd > 0.0f)
+            if (now_yaw_mm >= yaw_limit_guard_mm && yaw_omega_cmd < 0.0f)
             {
                 yaw_omega_cmd = 0.0f;
             }
@@ -290,7 +291,7 @@ void Class_Gimbal::Output()
 void Class_Gimbal::TIM_Calculate_PeriodElapsedCallback()
 {
 
-    PB11_GPIO = HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_11) == GPIO_PIN_SET ? 1 : 0;
+    PC12_GPIO = HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_12) == GPIO_PIN_SET ? 0 : 1;   // yaw 校准微动开关（低电平有效）
 
     Update_MiniPC_Command();
 

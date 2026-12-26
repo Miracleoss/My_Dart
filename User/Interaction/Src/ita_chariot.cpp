@@ -14,7 +14,7 @@
 #include "ita_chariot.h"
 #include "drv_math.h"
 /* Private macros ------------------------------------------------------------*/
-extern UART_HandleTypeDef huart5;
+// extern UART_HandleTypeDef huart5;
 /* Private types -------------------------------------------------------------*/
 
 /* Private variables ---------------------------------------------------------*/
@@ -518,9 +518,9 @@ void Class_Chariot::TIM_Calculate_PeriodElapsedCallback()
 
         switch (startup_state)
         {
-        case 0: // 等待10s，让各模块初始化稳定
+        case 0: // 等待6s，让各模块初始化稳定
             startup_tick++;
-            if (startup_tick >= 10000)
+            if (startup_tick >= 6000)
             {
                 startup_state = 1;
             }
@@ -795,12 +795,12 @@ void Class_FSM_Alive_Control::Reload_TIM_Status_PeriodElapsedCallback()
     // 离线检测状态
     case (0):
     {
-        // 遥控器中途断联导致错误离线 跳转到 遥控器串口错误状态
-        if (huart5.ErrorCode)
-        {
-            Status[Now_Status_Serial].Time = 0;
-            Set_Status(4);
-        }
+        // // 遥控器中途断联导致错误离线 跳转到 遥控器串口错误状态
+        // if (huart5.ErrorCode)
+        // {
+        //     Status[Now_Status_Serial].Time = 0;
+        //     Set_Status(4);
+        // }
 
         // 转移为 在线状态
         if (Chariot->DR16.Get_DR16_Status() == DR16_Status_ENABLE)
@@ -833,12 +833,12 @@ void Class_FSM_Alive_Control::Reload_TIM_Status_PeriodElapsedCallback()
             Set_Status(2);
         }
 
-        // 遥控器中途断联导致错误离线 跳转到 遥控器串口错误状态
-        if (huart5.ErrorCode)
-        {
-            Status[Now_Status_Serial].Time = 0;
-            Set_Status(4);
-        }
+        // // 遥控器中途断联导致错误离线 跳转到 遥控器串口错误状态
+        // if (huart5.ErrorCode)
+        // {
+        //     Status[Now_Status_Serial].Time = 0;
+        //     Set_Status(4);
+        // }
     }
     break;
     // 遥控器在线状态
@@ -867,13 +867,13 @@ void Class_FSM_Alive_Control::Reload_TIM_Status_PeriodElapsedCallback()
     // 遥控器串口错误状态
     case (4):
     {
-        HAL_UART_DMAStop(&huart5); // 停止以重启
-        // HAL_Delay(10); // 等待错误结束
-        HAL_UARTEx_ReceiveToIdle_DMA(&huart5, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length);
+        // HAL_UART_DMAStop(&huart5); // 停止以重启
+        // // HAL_Delay(10); // 等待错误结束
+        // HAL_UARTEx_ReceiveToIdle_DMA(&huart5, UART5_Manage_Object.Rx_Buffer, UART5_Manage_Object.Rx_Buffer_Length);
 
-        // 处理完直接跳转到 离线检测状态
-        Status[Now_Status_Serial].Time = 0;
-        Set_Status(0);
+        // // 处理完直接跳转到 离线检测状态
+        // Status[Now_Status_Serial].Time = 0;
+        // Set_Status(0);
     }
     break;
     }

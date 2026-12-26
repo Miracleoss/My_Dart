@@ -78,11 +78,12 @@ class Class_FSM_Pull_Calibration : public Class_FSM
 public:
     Class_Booster *Booster;
 
-    float Torque_Threshold = 2500.0f;
-    float speed = 55.0f;
+    float Torque_Threshold = 2800.0f;
+    float speed = 30.0f;
 
     float Angle_Forward = 0.0f;
     float Angle_Backward = 0.0f;
+    bool Angle_Forward_Valid = false;
 
     void Pull_Calibration_TIM_Status_PeriodElapsedCallback();
     float Linear_Map_Position(float curr_angle, float angle_start, float angle_end, float max_length);
@@ -131,6 +132,7 @@ public:
     inline void Set_Now_position_pull(float __now_position_pull);
 
     void TIM_Calculate_PeriodElapsedCallback();
+    void Update_Fire_Button();
     void Output();
 
 protected:

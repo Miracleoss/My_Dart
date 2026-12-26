@@ -103,7 +103,6 @@ int main(void)
   MX_SPI2_Init();
   MX_TIM3_Init();
   MX_USB_DEVICE_Init();
-  MX_UART5_Init();
   MX_TIM5_Init();
   MX_UART8_Init();
   MX_UART9_Init();
