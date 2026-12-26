@@ -10,7 +10,7 @@
 
 /* Private constants ---------------------------------------------------------*/
 
-static constexpr float kPullPrepTarget = 0.1f; //pull电机预备发射位置，单位：行程比（0~1）
+static constexpr float kPullPrepTarget = 0.4f; //pull电机预备发射位置，单位：行程比（0~1）
 static constexpr uint16_t kShootCooldownMs = 300;//发射后冷却时间，单位：ms
 static constexpr uint16_t kFireButtonCooldownMs = 2000;//发射按钮冷却时间，单位：ms
 static constexpr uint16_t kDownLockServoCloseDelayMs = 400;//下锁舌闭合延时，单位：ms

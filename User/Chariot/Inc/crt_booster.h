@@ -78,7 +78,7 @@ class Class_FSM_Pull_Calibration : public Class_FSM
 public:
     Class_Booster *Booster;
 
-    float Torque_Threshold = 2800.0f;
+    float Torque_Threshold = 3500.0f;
     float speed = 30.0f;
 
     float Angle_Forward = 0.0f;

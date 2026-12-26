@@ -557,7 +557,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     Gimbal_On_PC12_Exti();
   }
 
-  // GPIO_PIN_14 (PE14 发射开关) 为轮询读取，无需中断锁存
+  // GPIO_PIN_14 (PE14 发射�?�?) 为轮询读取，无需中断锁存
 }
 
 

@@ -570,6 +570,16 @@
               <FilePath>..\User\Driver\Inc\fault_handler.h</FilePath>
             </File>
             <File>
+              <FileName>bsp_buzzer.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\Driver\Src\bsp_buzzer.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_buzzer.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\Driver\Inc\bsp_buzzer.h</FilePath>
+            </File>
+            <File>
               <FileName>drv_cache.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\User\Driver\Inc\drv_cache.h</FilePath>

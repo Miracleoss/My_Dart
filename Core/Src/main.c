@@ -33,6 +33,7 @@
 //#include "arm_math.h"
 #include "tsk_config_and_callback.h"
 #include "fault_handler.h"
+#include "bsp_buzzer.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -110,7 +111,10 @@ int main(void)
   MX_TIM2_Init();
   MX_USART2_UART_Init();
   MX_TIM1_Init();
+  MX_TIM12_Init();
   /* USER CODE BEGIN 2 */
+  Buzzer_Init();
+  Buzzer_PlayStartupMusic();
 
   Task_Init();
   

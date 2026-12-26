@@ -165,6 +165,8 @@ virtualFolder:
         - path: ../User/Driver/Src/drv_usb.cpp
         - path: ../User/Driver/Src/fault_handler.c
         - path: ../User/Driver/Inc/fault_handler.h
+        - path: ../User/Driver/Src/bsp_buzzer.c
+        - path: ../User/Driver/Inc/bsp_buzzer.h
       folders: []
 dependenceList: []
 outDir: .
